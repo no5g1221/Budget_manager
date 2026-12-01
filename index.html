@@ -384,6 +384,8 @@
     display:flex;
   }
   .expense-item .row-actions button:hover{ color:var(--text); }
+  .expense-item .row-actions button.confirm-btn{ color:var(--warn); }
+  .expense-item .row-actions button.confirm-btn:hover{ color:var(--accent); }
   .expense-item .row-actions button.del-btn:hover{ color:var(--danger); }
 
   /* ===== モーダル(支出編集) ===== */
@@ -979,6 +981,31 @@
     color:var(--warn);
     border:1px solid rgba(217,119,6,0.3);
   }
+  .confirm-pill-btn{
+    display:inline-flex;
+    align-items:center;
+    gap:3px;
+    font-size:10.5px;
+    font-weight:700;
+    padding:3px 8px;
+    border-radius:999px;
+    border:1px solid rgba(45,106,79,0.35);
+    background:var(--accent-soft);
+    color:var(--accent);
+    cursor:pointer;
+    flex-shrink:0;
+    transition:background-color 0.15s ease, color 0.15s ease;
+  }
+  .confirm-pill-btn:hover{
+    background:var(--accent);
+    color:#FFFFFF;
+  }
+  .expense-item.clickable:focus-visible,
+  .legend-row.clickable:focus-visible,
+  .confirm-pill-btn:focus-visible{
+    outline:2px solid var(--accent);
+    outline-offset:2px;
+  }
   .expense-item.is-planned{
     border-style:dashed;
     background:#FCFBF9;
@@ -1242,6 +1269,10 @@
             <span class="k">このペースでの着地予測額</span>
             <span class="v num" id="pace-forecast"></span>
           </div>
+          <div class="pace-detail-row" id="pace-planned-row" style="display:none;">
+            <span class="k">予定込みの消化見込み</span>
+            <span class="v num" id="pace-planned-summary"></span>
+          </div>
         </div>
 
         <div class="card" id="category-budget-card" style="display:none;">
@@ -1403,9 +1434,10 @@
             <button type="button" class="btn btn-secondary full" id="export-csv">支出をCSVで出力（現在のプロジェクト）</button>
             <button type="button" class="btn btn-secondary" id="export-json">バックアップ保存</button>
             <button type="button" class="btn btn-secondary" id="import-json-btn">バックアップから復元</button>
+            <button type="button" class="btn btn-secondary full" id="share-json">他のアプリへバックアップ共有（ドライブ / LINE等）</button>
           </div>
           <input type="file" id="import-json-file" accept="application/json,.json" style="display:none;">
-          <p class="data-note">データはこのブラウザ内（localStorage）にのみ保存されています。ブラウザのデータ削除で消えるため、定期的にバックアップを保存してください。復元すると現在の全データが置き換わります。</p>
+          <p class="data-note">データはこのブラウザ内（localStorage）にのみ保存されています。ブラウザのデータ削除で消えるため、定期的にバックアップを保存してください。機種変更や他端末への移行には「他のアプリへバックアップ共有」が便利です。復元すると現在の全データが置き換わります。</p>
         </div>
 
       </section>
@@ -1515,13 +1547,15 @@
 
 </div>
 
+<script src="./logic.js"></script>
 <script>
 (function(){
   "use strict";
 
+  const Logic = window.BudgetLogic;
   const STORAGE_KEY = "budgetApp.store.v2";
   const LEGACY_STORAGE_KEY = "budgetApp.project.v1";
-  const UNCATEGORIZED = "未分類";
+  const UNCATEGORIZED = Logic.UNCATEGORIZED;
   const PRESET_CATEGORIES = ["材料費", "外注費", "人件費", "交通費", "備品・消耗品", "その他"];
 
   /* ===== 共通ヘルパー ===== */
@@ -1560,14 +1594,8 @@
   }
   function notifyError(message){ showToast(message, "error"); }
 
-  function isPlannedExpense(exp){
-    return Boolean(exp && exp.status === "planned");
-  }
-
-  function getTotalExpenseCount(store){
-    if(!store || !Array.isArray(store.projects)) return 0;
-    return store.projects.reduce((sum, p) => sum + (Array.isArray(p.expenses) ? p.expenses.length : 0), 0);
-  }
+  const isPlannedExpense = Logic.isPlannedExpense;
+  const getTotalExpenseCount = Logic.getTotalExpenseCount;
 
   function todayStr(){
     const d = new Date();
@@ -1639,7 +1667,18 @@
   }
 
   function saveStore(store){
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    try{
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      return true;
+    }catch(e){
+      console.error("データの保存に失敗しました", e);
+      if(e && (e.name === "QuotaExceededError" || e.code === 22)){
+        notifyError("保存容量がいっぱいです。不要なデータを削除するかバックアップ後に整理してください。");
+      } else {
+        notifyError("データの保存に失敗しました。ブラウザの保存設定（プライベートモード等）を確認してください。");
+      }
+      return false;
+    }
   }
 
   function getAllProjects(){
@@ -1658,12 +1697,12 @@
   // 現在選択中のプロジェクトを更新して保存(既存コードと互換性を保つための関数名)
   function saveProject(project){
     const store = loadStore();
-    if(!store) return;
+    if(!store) return false;
     const idx = store.projects.findIndex(p => p.id === project.id);
     if(idx !== -1){
       store.projects[idx] = project;
     }
-    saveStore(store);
+    return saveStore(store);
   }
 
   function createProject(projectData){
@@ -1831,7 +1870,7 @@
     project.thresholds = { warning: warn, danger: danger };
     project.categoryBudgets = newBudgets;
 
-    saveProject(project);
+    if(!saveProject(project)) return false;
     renderTopbar(project);
     updateCategoryBudgetBalance();
     renderDashboard(project);
@@ -2094,7 +2133,9 @@
   const purposeHistoryList = document.getElementById("purpose-history-list");
   const expStatusToggle = document.getElementById("exp-status-toggle");
   const editStatusToggle = document.getElementById("edit-status-toggle");
-  let lastDeletedExpense = null;
+  const MAX_UNDO_STACK = 10;
+  const undoStack = [];
+  let undoSeq = 0;
 
   function genId(){
     return "exp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
@@ -2205,7 +2246,7 @@
       status: status
     });
 
-    saveProject(project);
+    if(!saveProject(project)) return;
 
     // 日付・カテゴリは連続入力しやすいように保持する
     document.getElementById("exp-amount").value = "";
@@ -2287,6 +2328,11 @@
         '</div>' +
         '<div class="amount num"></div>' +
         '<div class="row-actions">' +
+          (planned
+            ? '<button type="button" class="confirm-btn" aria-label="支払い済みに確定" title="支払い済みに確定">' +
+                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' +
+              '</button>'
+            : '') +
           '<button type="button" class="edit-btn" aria-label="編集">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>' +
           '</button>' +
@@ -2300,6 +2346,12 @@
       item.querySelector(".amount").textContent = formatYen(exp.amount);
       item.querySelector(".cat-dot").style.background = colorMap[exp.category] || UNCATEGORIZED_COLOR;
 
+      const confirmBtn = item.querySelector(".confirm-btn");
+      if(confirmBtn){
+        confirmBtn.addEventListener("click", function(){
+          confirmPlannedExpense(exp.id);
+        });
+      }
       item.querySelector(".edit-btn").addEventListener("click", function(){
         openEditModal(exp.id);
       });
@@ -2311,6 +2363,80 @@
     });
   }
 
+  function pushUndoAction(action){
+    const entry = Object.assign({ actionId: ++undoSeq }, action);
+    undoStack.push(entry);
+    if(undoStack.length > MAX_UNDO_STACK){
+      undoStack.shift();
+    }
+    return entry.actionId;
+  }
+
+  function performUndo(actionId){
+    const idx = actionId != null
+      ? undoStack.findIndex(item => item.actionId === actionId)
+      : undoStack.length - 1;
+    if(idx === -1) return;
+    const backup = undoStack.splice(idx, 1)[0];
+
+    const store = loadStore();
+    if(!store) return;
+    const targetProj = store.projects.find(p => p.id === backup.projectId);
+    if(!targetProj) return;
+
+    if(backup.type === "delete"){
+      if(!targetProj.expenses.some(e => e.id === backup.expense.id)){
+        const insertPos = Math.min(Math.max(0, backup.index), targetProj.expenses.length);
+        targetProj.expenses.splice(insertPos, 0, backup.expense);
+        if(!saveStore(store)) return;
+      }
+      refreshCurrentProjectViews();
+      showToast("支出の削除を取り消しました。");
+    } else if(backup.type === "confirm-planned"){
+      const targetExp = targetProj.expenses.find(e => e.id === backup.expenseId);
+      if(targetExp){
+        targetExp.status = "planned";
+        if(!saveStore(store)) return;
+      }
+      refreshCurrentProjectViews();
+      showToast("ステータスを「予定」に戻しました。");
+    }
+  }
+
+  function refreshCurrentProjectViews(){
+    const currentProject = loadProject();
+    if(!currentProject) return;
+    renderCategorySelects(currentProject);
+    renderPurposeDatalist(currentProject);
+    renderExpenseList(currentProject);
+    renderDashboard(currentProject);
+  }
+
+  function confirmPlannedExpense(id){
+    const project = loadProject();
+    if(!project) return;
+    const exp = project.expenses.find(e => e.id === id);
+    if(!exp || !isPlannedExpense(exp)) return;
+
+    exp.status = "paid";
+    if(!saveProject(project)) return;
+
+    const actionId = pushUndoAction({
+      type: "confirm-planned",
+      projectId: project.id,
+      expenseId: exp.id
+    });
+
+    renderExpenseList(project);
+    renderDashboard(project);
+
+    showToast("「" + exp.purpose + "」を支払い済みにしました", "success", {
+      duration: 5000,
+      actionLabel: "元に戻す",
+      onAction: function(){ performUndo(actionId); }
+    });
+  }
+
   function deleteExpense(id){
     const project = loadProject();
     if(!project) return;
@@ -2318,14 +2444,16 @@
     if(idx === -1) return;
     const target = project.expenses[idx];
 
-    lastDeletedExpense = {
+    project.expenses.splice(idx, 1);
+    if(!saveProject(project)) return;
+
+    const actionId = pushUndoAction({
+      type: "delete",
       projectId: project.id,
       expense: Object.assign({}, target),
       index: idx
-    };
+    });
 
-    project.expenses.splice(idx, 1);
-    saveProject(project);
     renderCategorySelects(project);
     renderPurposeDatalist(project);
     renderExpenseList(project);
@@ -2334,34 +2462,8 @@
     showToast("支出を削除しました", "success", {
       duration: 5000,
       actionLabel: "元に戻す",
-      onAction: undoDeleteExpense
+      onAction: function(){ performUndo(actionId); }
     });
-  }
-
-  function undoDeleteExpense(){
-    if(!lastDeletedExpense) return;
-    const backup = lastDeletedExpense;
-    lastDeletedExpense = null;
-
-    const store = loadStore();
-    if(!store) return;
-    const targetProj = store.projects.find(p => p.id === backup.projectId);
-    if(!targetProj) return;
-
-    if(!targetProj.expenses.some(e => e.id === backup.expense.id)){
-      const insertPos = Math.min(Math.max(0, backup.index), targetProj.expenses.length);
-      targetProj.expenses.splice(insertPos, 0, backup.expense);
-      saveStore(store);
-    }
-
-    const currentProject = loadProject();
-    if(currentProject){
-      renderCategorySelects(currentProject);
-      renderPurposeDatalist(currentProject);
-      renderExpenseList(currentProject);
-      renderDashboard(currentProject);
-    }
-    showToast("支出の削除を取り消しました。");
   }
 
   expFilterCategory.addEventListener("change", function(){
@@ -2376,6 +2478,7 @@
 
   /* ===== 支出編集モーダル ===== */
   const editModalOverlay = document.getElementById("edit-modal-overlay");
+  let lastFocusedBeforeModal = null;
 
   function openEditModal(id){
     const project = loadProject();
@@ -2383,6 +2486,7 @@
     const exp = project.expenses.find(e => e.id === id);
     if(!exp) return;
 
+    lastFocusedBeforeModal = document.activeElement;
     document.getElementById("edit-id").value = exp.id;
     document.getElementById("edit-date").value = exp.date;
     document.getElementById("edit-amount").value = exp.amount;
@@ -2392,15 +2496,25 @@
     setStatusValue(editStatusToggle, exp.status || "paid");
 
     editModalOverlay.classList.add("active");
+    document.getElementById("edit-amount").focus();
   }
 
   function closeEditModal(){
     editModalOverlay.classList.remove("active");
+    if(lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function"){
+      lastFocusedBeforeModal.focus();
+      lastFocusedBeforeModal = null;
+    }
   }
 
   document.getElementById("edit-cancel").addEventListener("click", closeEditModal);
   editModalOverlay.addEventListener("click", function(e){
     if(e.target === editModalOverlay) closeEditModal();
+  });
+  document.addEventListener("keydown", function(e){
+    if(e.key === "Escape" && editModalOverlay.classList.contains("active")){
+      closeEditModal();
+    }
   });
 
   document.getElementById("edit-save").addEventListener("click", function(){
@@ -2443,7 +2557,7 @@
     exp.memo = memo;
     exp.status = status;
 
-    saveProject(project);
+    if(!saveProject(project)) return;
     closeEditModal();
     renderCategorySelects(project);
     renderPurposeDatalist(project);
@@ -2613,19 +2727,22 @@
 
     const banner = document.getElementById("budget-alert-banner");
     banner.classList.remove("warn", "danger");
-    if(level === "danger"){
+    if(level === "danger" || level === "warn"){
+      const isDanger = level === "danger";
       banner.style.display = "flex";
-      banner.classList.add("danger");
-      banner.innerHTML = alertIcon() + '<span>予算消化率' + (hasPlanned ? '（予定込み）' : '') + 'が警告閾値（' + project.thresholds.danger + '%）を超えています。支出を見直してください。</span>';
-    } else if(level === "warn"){
-      banner.style.display = "flex";
-      banner.classList.add("warn");
-      banner.innerHTML = alertIcon() + '<span>予算消化率' + (hasPlanned ? '（予定込み）' : '') + 'が注意閾値（' + project.thresholds.warning + '%）を超えました。今後の支出にご注意ください。</span>';
+      banner.classList.add(level);
+      banner.innerHTML = alertIcon();
+      const msgSpan = document.createElement("span");
+      const thresholdVal = Number(isDanger ? project.thresholds.danger : project.thresholds.warning);
+      msgSpan.textContent = isDanger
+        ? "予算消化率" + (hasPlanned ? "（予定込み）" : "") + "が警告閾値（" + thresholdVal + "%）を超えています。支出を見直してください。"
+        : "予算消化率" + (hasPlanned ? "（予定込み）" : "") + "が注意閾値（" + thresholdVal + "%）を超えました。今後の支出にご注意ください。";
+      banner.appendChild(msgSpan);
     } else {
       banner.style.display = "none";
     }
 
-    renderPace(project, totalUsed, totalRate);
+    renderPace(project, paidUsed, plannedUsed, paidRate, totalRate);
     renderCategoryBudgetGauges(project);
     renderPieChart(project);
     renderBarChart(project);
@@ -2637,93 +2754,44 @@
     return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
   }
 
-  function renderPace(project, used, rate){
+  function renderPace(project, paidUsed, plannedUsed, paidRate, totalRate){
     const paceCard = document.getElementById("pace-card");
-    if(!project.startDate || !project.endDate){
-      paceCard.style.display = "none";
-      return;
-    }
-
-    const start = new Date(project.startDate + "T00:00:00");
-    const end = new Date(project.endDate + "T00:00:00");
-    const today = new Date();
-    today.setHours(0,0,0,0);
-
-    const totalDays = Math.round((end - start) / 86400000) + 1;
-    if(totalDays <= 0){
+    const m = Logic.calculatePaceMetrics(project, paidUsed, plannedUsed, paidRate, totalRate);
+    if(!m.visible){
       paceCard.style.display = "none";
       return;
     }
     paceCard.style.display = "block";
 
-    let elapsedDays = Math.round((today - start) / 86400000) + 1;
-    elapsedDays = Math.max(0, Math.min(elapsedDays, totalDays));
-    const remainingDays = Math.max(0, totalDays - elapsedDays);
-    const remainingBudget = project.totalBudget - used;
-    const elapsedRate = (elapsedDays / totalDays) * 100;
+    document.getElementById("pace-elapsed-pct").textContent = m.elapsedRate.toFixed(1) + "%";
+    document.getElementById("pace-budget-pct").textContent = m.paidRate.toFixed(1) + "%";
+    document.getElementById("pace-days").textContent = m.elapsedDays + "日 / " + m.totalDays + "日";
 
-    document.getElementById("pace-elapsed-pct").textContent = elapsedRate.toFixed(1) + "%";
-    document.getElementById("pace-budget-pct").textContent = rate.toFixed(1) + "%";
-    document.getElementById("pace-days").textContent = elapsedDays + "日 / " + totalDays + "日";
-
-    // 残り日数と1日あたり使える残予算額
-    const allowanceEl = document.getElementById("pace-remaining-allowance");
-    if(remainingBudget < 0){
-      allowanceEl.textContent = "残り" + remainingDays + "日 / ¥0 /日（予算超過）";
-      allowanceEl.classList.add("danger");
-    } else if(remainingDays > 0){
-      const perRemainingDay = Math.floor(remainingBudget / remainingDays);
-      allowanceEl.textContent = "残り" + remainingDays + "日 / " + formatYen(perRemainingDay) + " /日";
-      allowanceEl.classList.remove("danger");
+    const plannedRow = document.getElementById("pace-planned-row");
+    const plannedSummaryEl = document.getElementById("pace-planned-summary");
+    if(m.hasPlanned){
+      plannedRow.style.display = "flex";
+      plannedSummaryEl.textContent = m.plannedSummaryText;
+      plannedSummaryEl.classList.toggle("danger", m.plannedDanger);
     } else {
-      allowanceEl.textContent = "残り0日（残予算 " + formatYen(remainingBudget) + "）";
-      allowanceEl.classList.remove("danger");
+      plannedRow.style.display = "none";
     }
+
+    const allowanceEl = document.getElementById("pace-remaining-allowance");
+    allowanceEl.textContent = m.allowanceText;
+    allowanceEl.classList.toggle("danger", m.allowanceDanger);
+
+    document.getElementById("pace-per-day").textContent = m.perDayText;
+
+    const forecastEl = document.getElementById("pace-forecast");
+    forecastEl.textContent = m.forecastText;
+    forecastEl.classList.toggle("danger", m.forecastDanger);
 
     const statusEl = document.getElementById("pace-status");
     const statusText = document.getElementById("pace-status-text");
-    const forecastEl = document.getElementById("pace-forecast");
     statusEl.classList.remove("ok", "danger");
-
-    // 開始日前: ペース計算ができないため事前支出として表示
-    if(elapsedDays === 0){
-      const daysToStart = Math.round((start - today) / 86400000);
-      document.getElementById("pace-per-day").textContent = "—（開始まであと" + daysToStart + "日）";
-      forecastEl.textContent = used > 0 ? "事前支出 " + formatYen(used) : "—";
-      forecastEl.classList.toggle("danger", used > project.totalBudget);
-      statusEl.classList.add(used > project.totalBudget ? "danger" : "ok");
-      statusText.textContent = "プロジェクト開始前";
-      return;
-    }
-
-    const perDay = used / elapsedDays;
-    document.getElementById("pace-per-day").textContent = formatYen(Math.round(perDay)) + " /日";
-
-    // 期間終了後は実績額をそのまま着地額とする
-    const isFinished = elapsedDays >= totalDays;
-    const forecast = isFinished ? used : perDay * totalDays;
-
-    // 初期段階(経過3日未満かつ期間全体の20%未満)は一時支出による予測暴騰を抑える
-    const isEarlyStage = !isFinished && elapsedDays < 3 && elapsedRate < 20;
-    if(isEarlyStage && used > 0 && used <= project.totalBudget){
-      forecastEl.textContent = "データ蓄積中（計測中）";
-      forecastEl.classList.remove("danger");
-      statusEl.classList.add("ok");
-      statusText.textContent = "データ蓄積中（初期段階）";
-      return;
-    }
-
-    forecastEl.textContent = formatYen(Math.round(forecast)) + (isFinished ? "（確定）" : "");
-    forecastEl.classList.toggle("danger", forecast > project.totalBudget);
-
-    const isOverPace = isFinished ? used > project.totalBudget : rate > elapsedRate;
-    if(isOverPace){
-      statusEl.classList.add("danger");
-      statusText.textContent = isFinished ? "期間終了・予算超過" : "予算超過ペース";
-    } else {
-      statusEl.classList.add("ok");
-      statusText.textContent = isFinished ? "期間終了・予算内" : "順調なペース";
-    }
+    statusEl.classList.add(m.statusClass);
+    statusText.textContent = m.statusText;
   }
 
   function renderCategoryBudgetGauges(project){
@@ -2825,6 +2893,8 @@
       const item = document.createElement("div");
       item.className = "expense-item clickable" + (planned ? " is-planned" : "");
       item.title = "タップして支出を編集";
+      item.setAttribute("role", "button");
+      item.setAttribute("tabindex", "0");
       item.innerHTML =
         '<span class="cat-dot"></span>' +
         '<div class="info">' +
@@ -2833,13 +2903,28 @@
           '</div>' +
           '<div class="meta"></div>' +
         '</div>' +
+        (planned ? '<button type="button" class="confirm-pill-btn" aria-label="支払い済みに確定">✓ 確定</button>' : '') +
         '<div class="amount num"></div>';
       item.querySelector(".purpose-text").textContent = exp.purpose;
       item.querySelector(".meta").textContent = formatDateShort(exp.date) + " ・ " + exp.category;
       item.querySelector(".amount").textContent = formatYen(exp.amount);
       item.querySelector(".cat-dot").style.background = colorMap[exp.category] || UNCATEGORIZED_COLOR;
+      const confirmBtn = item.querySelector(".confirm-pill-btn");
+      if(confirmBtn){
+        confirmBtn.addEventListener("click", function(e){
+          e.stopPropagation();
+          confirmPlannedExpense(exp.id);
+        });
+      }
       item.addEventListener("click", function(){
         openEditModal(exp.id);
+      });
+      item.addEventListener("keydown", function(e){
+        if(e.target !== item) return;
+        if(e.key === "Enter" || e.key === " "){
+          e.preventDefault();
+          openEditModal(exp.id);
+        }
       });
       listEl.appendChild(item);
     });
@@ -2928,6 +3013,8 @@
       row.className = "legend-row clickable";
       row.dataset.category = cat;
       row.title = "タップして「" + cat + "」の支出一覧を表示";
+      row.setAttribute("role", "button");
+      row.setAttribute("tabindex", "0");
       row.innerHTML =
         '<span class="dot" style="background:' + colorFor(cat) + '"></span>' +
         '<span class="lg-name"></span>' +
@@ -2936,11 +3023,18 @@
       row.querySelector(".lg-name").textContent = cat;
       row.querySelector(".lg-amt").textContent = formatYen(amount);
       row.querySelector(".lg-pct").textContent = pct + "%";
-      row.addEventListener("click", function(){
+      function openCategoryExpenses(){
         expFilterCategory.value = cat;
         const currentProj = loadProject();
         if(currentProj) renderExpenseList(currentProj);
         goToScreen("expenses");
+      }
+      row.addEventListener("click", openCategoryExpenses);
+      row.addEventListener("keydown", function(e){
+        if(e.key === "Enter" || e.key === " "){
+          e.preventDefault();
+          openCategoryExpenses();
+        }
       });
       legendEl.appendChild(row);
     });
@@ -2948,24 +3042,6 @@
 
   /* ===== 棒グラフ: 時系列の支出推移 ===== */
   let barChartPeriod = "week";
-
-  function getISOWeekKey(date){
-    // 月曜始まりの週単位キー(YYYY-Www)
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-    const dayNum = (d.getUTCDay() + 6) % 7; // 月曜=0
-    d.setUTCDate(d.getUTCDate() - dayNum + 3);
-    const firstThursday = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
-    const weekNum = 1 + Math.round(((d - firstThursday) / 86400000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
-    return d.getUTCFullYear() + "-W" + String(weekNum).padStart(2, "0");
-  }
-
-  function getWeekRangeLabel(dateStr){
-    const date = new Date(dateStr + "T00:00:00");
-    const dayNum = (date.getDay() + 6) % 7;
-    const monday = new Date(date);
-    monday.setDate(date.getDate() - dayNum);
-    return (monday.getMonth()+1) + "/" + monday.getDate();
-  }
 
   function renderBarChart(project){
     const card = document.getElementById("bar-chart-card");
@@ -2978,29 +3054,10 @@
     }
     card.style.display = "block";
 
-    // 期間ごとに集計(週単位では既存のbuckets[key].labelを上書きしない)
-    const buckets = {};
-    project.expenses.forEach(function(e){
-      let key;
-      if(barChartPeriod === "week"){
-        key = getISOWeekKey(new Date(e.date + "T00:00:00"));
-      } else {
-        key = e.date.slice(0, 7); // YYYY-MM
-      }
-      if(!buckets[key]){
-        const label = barChartPeriod === "week"
-          ? getWeekRangeLabel(e.date) + "〜"
-          : Number(key.slice(5,7)) + "月";
-        buckets[key] = { label: label, total: 0 };
-      }
-      buckets[key].total += e.amount;
-    });
+    // 期間ごとに集計し、直近8区間に絞る
+    const shownBuckets = Logic.aggregateBarChartBuckets(project.expenses, barChartPeriod, 8);
 
-    const keys = Object.keys(buckets).sort();
-    // 直近8区間に絞る(表示が窮屈にならないように)
-    const shownKeys = keys.slice(-8);
-
-    if(shownKeys.length === 0){
+    if(shownBuckets.length === 0){
       emptyEl.style.display = "block";
       canvas.style.display = "none";
       return;
@@ -3025,10 +3082,10 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-    const maxVal = Math.max(...shownKeys.map(k => buckets[k].total));
+    const maxVal = Math.max(...shownBuckets.map(b => b.total));
     const padBottom = 22, padTop = 18; // 上部に金額ラベル分の余白
     const chartH = cssHeight - padBottom - padTop;
-    const barAreaW = cssWidth / shownKeys.length;
+    const barAreaW = cssWidth / shownBuckets.length;
     const barW = Math.min(barAreaW * 0.5, 34);
 
     ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
@@ -3040,8 +3097,7 @@
       return n.toLocaleString("ja-JP");
     }
 
-    shownKeys.forEach(function(key, i){
-      const bucket = buckets[key];
+    shownBuckets.forEach(function(bucket, i){
       const barH = maxVal > 0 ? (bucket.total / maxVal) * chartH : 0;
       const x = i * barAreaW + (barAreaW - barW) / 2;
       const y = padTop + (chartH - barH);
@@ -3228,14 +3284,7 @@
     setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
   }
 
-  function safeFileName(s){
-    return String(s).replace(/[\\/:*?"<>|]/g, "_");
-  }
-
-  function csvCell(v){
-    const s = String(v == null ? "" : v);
-    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  }
+  const safeFileName = Logic.safeFileName;
 
   document.getElementById("export-csv").addEventListener("click", function(){
     const project = loadProject();
@@ -3244,59 +3293,86 @@
       notifyError("出力する支出がありません。");
       return;
     }
-    const rows = [["日付", "金額", "用途", "カテゴリ", "ステータス", "メモ"]];
-    project.expenses.slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
-      .forEach(function(e){
-        rows.push([e.date, e.amount, e.purpose, e.category, isPlannedExpense(e) ? "予定" : "確定", e.memo || ""]);
-      });
-    // Excelで文字化けしないようBOM付きUTF-8で出力
-    const csv = "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\r\n");
+    const csv = Logic.buildExpensesCsv(project);
     downloadFile(safeFileName(project.name) + "_支出_" + todayStr() + ".csv", csv, "text/csv;charset=utf-8");
     showToast("CSVを出力しました。");
   });
 
-  function exportBackupJson(){
+  function createBackupSnapshot(){
     const store = loadStore();
-    if(!store) return;
+    if(!store) return null;
     const nowIso = new Date().toISOString();
-    store.lastBackupAt = nowIso;
-    store.lastBackupExpenseCount = getTotalExpenseCount(store);
-    saveStore(store);
+    const filename = "budget_backup_" + todayStr() + ".json";
+    const snapshotStore = Object.assign({}, store, {
+      lastBackupAt: nowIso,
+      lastBackupExpenseCount: getTotalExpenseCount(store)
+    });
+    const payload = { app: "budgetApp", version: 2, exportedAt: nowIso, store: snapshotStore };
+    return {
+      filename: filename,
+      json: JSON.stringify(payload, null, 2),
+      snapshotStore: snapshotStore
+    };
+  }
 
-    const payload = { app: "budgetApp", version: 2, exportedAt: nowIso, store: store };
-    downloadFile("budget_backup_" + todayStr() + ".json", JSON.stringify(payload, null, 2), "application/json");
+  function markBackupCompleted(snapshotStore){
+    saveStore(snapshotStore);
     renderBackupReminder();
+  }
+
+  function exportBackupJson(){
+    const snap = createBackupSnapshot();
+    if(!snap) return;
+    downloadFile(snap.filename, snap.json, "application/json");
+    markBackupCompleted(snap.snapshotStore);
     showToast("バックアップを保存しました。");
+  }
+
+  async function shareBackupJson(){
+    const snap = createBackupSnapshot();
+    if(!snap) return;
+
+    // Web Share API（ファイル共有）対応端末は標準共有シートを開く
+    try{
+      if(typeof navigator.share === "function" && typeof File === "function"){
+        const file = new File([snap.json], snap.filename, { type: "application/json" });
+        const shareData = {
+          title: "予算管理バックアップ",
+          text: "予算管理アプリのバックアップファイルです。",
+          files: [file]
+        };
+        if(!navigator.canShare || navigator.canShare({ files: [file] })){
+          await navigator.share(shareData);
+          markBackupCompleted(snap.snapshotStore);
+          showToast("バックアップを共有しました。");
+          return;
+        }
+      }
+    }catch(err){
+      // ユーザーが共有シートをキャンセルした場合は何もしない
+      if(err && err.name === "AbortError") return;
+      console.warn("Web Share APIでの共有に失敗したためダウンロードへフォールバックします:", err);
+    }
+
+    // 非対応ブラウザ（PC等）や共有不可環境ではファイルダウンロードへフォールバック
+    downloadFile(snap.filename, snap.json, "application/json");
+    markBackupCompleted(snap.snapshotStore);
+    showToast("共有非対応環境のため、バックアップファイルとして保存しました。");
   }
 
   document.getElementById("export-json").addEventListener("click", exportBackupJson);
   document.getElementById("remind-backup-btn").addEventListener("click", exportBackupJson);
+  document.getElementById("share-json").addEventListener("click", shareBackupJson);
 
   // バックアップリマインド表示判定
   function renderBackupReminder(){
     const card = document.getElementById("backup-reminder-card");
     const descEl = document.getElementById("backup-reminder-desc");
     if(!card) return;
-    const store = loadStore();
-    if(!store){
-      card.style.display = "none";
-      return;
-    }
-    const totalCount = getTotalExpenseCount(store);
-    const lastBackupAt = store.lastBackupAt ? new Date(store.lastBackupAt).getTime() : 0;
-    const lastBackupCount = Number(store.lastBackupExpenseCount) || 0;
-    const daysSinceBackup = lastBackupAt > 0 ? (Date.now() - lastBackupAt) / 86400000 : Infinity;
-
-    const neverBackedUpOver10 = !store.lastBackupAt && totalCount >= 10;
-    const staleBackupWithNewExpenses = Boolean(store.lastBackupAt) && daysSinceBackup >= 14 && totalCount > lastBackupCount;
-
-    if(neverBackedUpOver10){
+    const result = Logic.evaluateBackupReminder(loadStore());
+    if(result.show){
       card.style.display = "flex";
-      descEl.textContent = "記録された支出が " + totalCount + " 件になりました。万が一に備えてバックアップの保存をおすすめします。";
-    } else if(staleBackupWithNewExpenses){
-      card.style.display = "flex";
-      descEl.textContent = "前回のバックアップから " + Math.floor(daysSinceBackup) + " 日が経過しています。最新のデータを保存しておくと安心です。";
+      descEl.textContent = result.message;
     } else {
       card.style.display = "none";
     }
@@ -3310,28 +3386,7 @@
 
   // 読み込んだプロジェクトの欠損項目を補完し、不正なデータを弾く
   function normalizeProject(p){
-    if(!p || typeof p !== "object" || typeof p.name !== "string") return null;
-    return {
-      id: typeof p.id === "string" ? p.id : genProjectId(),
-      name: p.name,
-      startDate: p.startDate || null,
-      endDate: p.endDate || null,
-      totalBudget: Number(p.totalBudget) || 0,
-      categories: Array.isArray(p.categories) ? p.categories.filter(c => typeof c === "string") : [],
-      categoryBudgets: (p.categoryBudgets && typeof p.categoryBudgets === "object") ? p.categoryBudgets : {},
-      thresholds: (p.thresholds && p.thresholds.warning && p.thresholds.danger) ? p.thresholds : { warning: 80, danger: 100 },
-      expenses: Array.isArray(p.expenses) ? p.expenses.filter(e =>
-        e && typeof e.date === "string" && Number.isFinite(Number(e.amount))
-      ).map(e => ({
-        id: typeof e.id === "string" ? e.id : genId(),
-        date: e.date,
-        amount: Number(e.amount),
-        purpose: String(e.purpose || ""),
-        category: String(e.category || UNCATEGORIZED),
-        memo: String(e.memo || ""),
-        status: e.status === "planned" ? "planned" : "paid"
-      })) : []
-    };
+    return Logic.normalizeProject(p, { genProjectId: genProjectId, genExpenseId: genId });
   }
 
   importFileInput.addEventListener("change", function(){
@@ -3356,7 +3411,7 @@
           lastBackupAt: new Date().toISOString(),
           lastBackupExpenseCount: getTotalExpenseCount({ projects: projects })
         };
-        saveStore(restoredStore);
+        if(!saveStore(restoredStore)) return;
         showMainApp(loadProject());
         goToScreen("dashboard");
         showToast("バックアップから復元しました。");
@@ -3369,7 +3424,14 @@
   });
 
   /* ===== 初期化 ===== */
+  function requestPersistentStorage(){
+    if(navigator.storage && typeof navigator.storage.persist === "function"){
+      navigator.storage.persist().catch(function(){ /* 非対応環境は無視 */ });
+    }
+  }
+
   function init(){
+    requestPersistentStorage();
     document.getElementById("exp-date").value = todayStr();
     const project = loadProject();
     if(project){
@@ -3381,11 +3443,47 @@
 
   init();
 
-  /* ===== Service Worker 登録 (PWA対応・自動更新チェック) ===== */
+  /* ===== Service Worker 登録 (PWA対応・更新通知トースト付き) ===== */
   if('serviceWorker' in navigator){
     window.addEventListener('load', function(){
-      navigator.serviceWorker.register('./sw.js?v=6', { updateViaCache: 'none' }).then(function(reg){
+      let updateToastShown = false;
+      let isReloading = false;
+
+      function promptAppUpdate(waitingWorker){
+        if(!waitingWorker || updateToastShown) return;
+        updateToastShown = true;
+        showToast("新しいバージョンが利用可能です", "success", {
+          duration: 15000,
+          actionLabel: "更新する",
+          onAction: function(){
+            waitingWorker.postMessage({ type: "SKIP_WAITING" });
+          }
+        });
+      }
+
+      navigator.serviceWorker.addEventListener('controllerchange', function(){
+        if(isReloading) return;
+        isReloading = true;
+        window.location.reload();
+      });
+
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function(reg){
         console.log('ServiceWorker registered with scope:', reg.scope);
+
+        if(reg.waiting && navigator.serviceWorker.controller){
+          promptAppUpdate(reg.waiting);
+        }
+
+        reg.addEventListener('updatefound', function(){
+          const newWorker = reg.installing;
+          if(!newWorker) return;
+          newWorker.addEventListener('statechange', function(){
+            if(newWorker.state === 'installed' && navigator.serviceWorker.controller){
+              promptAppUpdate(newWorker);
+            }
+          });
+        });
+
         document.addEventListener('visibilitychange', function(){
           if(document.visibilityState === 'visible') reg.update();
         });

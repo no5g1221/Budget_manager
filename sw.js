@@ -1,7 +1,9 @@
-const CACHE_NAME = 'budget-app-v6';
+const APP_VERSION = 'v7';
+const CACHE_NAME = 'budget-app-' + APP_VERSION;
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
+  './logic.js',
   './manifest.json',
   './favicon.png',
   './icon-192.png',
@@ -9,13 +11,20 @@ const ASSETS_TO_CACHE = [
   './apple-touch-icon.png'
 ];
 
-// インストール時にキャッシュし、即座に待機状態をスキップして有効化
+// インストール時にアセットをキャッシュ（更新時はフロント側からのSKIP_WAITING指示で切替）
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(ASSETS_TO_CACHE);
-    }).then(() => self.skipWaiting())
+    })
   );
+});
+
+// フロント側からの更新適用指示を受け取ったら即座に待機状態をスキップ
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 // 新しいService Workerがアクティブ化されたら古いキャッシュを削除して即座に制御開始

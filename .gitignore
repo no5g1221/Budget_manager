@@ -2,3 +2,8 @@ index.backup.html
 budget_manager/
 .DS_Store
 Thumbs.db
+node_modules/
+dist/
+.vite/
+*.local
+*.tsbuildinfo

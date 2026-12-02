@@ -1,0 +1,76 @@
+/* ===== デザイントークン（ライト／ダーク両対応・紙ベース美学） ===== */
+
+:root {
+  --bg: #f6f4ee;
+  --bg-subtle: #edeae0;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --text: #1c2421;
+  --text-sub: #5f6c66;
+  --text-muted: #8a958f;
+  --border: #e3dfd3;
+  --border-strong: #cfc9b8;
+
+  --accent: #2d6a4f;
+  --accent-hover: #245740;
+  --accent-soft: #e2f0e9;
+  --accent-contrast: #ffffff;
+
+  --refund: #0f766e;
+  --refund-soft: #ddf4f0;
+
+  --warn: #d97706;
+  --warn-soft: #fef2dc;
+  --warn-text: #92400e;
+
+  --danger: #dc2626;
+  --danger-soft: #fde4e2;
+  --danger-text: #991b1b;
+
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 22px;
+  --nav-h: 68px;
+
+  --shadow-card: 0 1px 2px rgba(28, 36, 33, 0.04), 0 6px 18px rgba(28, 36, 33, 0.04);
+  --shadow-shell: 0 2px 6px rgba(28, 36, 33, 0.05), 0 18px 42px rgba(28, 36, 33, 0.09);
+  --shadow-fab: 0 8px 22px rgba(45, 106, 79, 0.34);
+  --overlay-bg: rgba(20, 27, 24, 0.48);
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #141715;
+  --bg-subtle: #1c211e;
+  --surface: #1e2320;
+  --surface-elevated: #252c28;
+  --text: #eef2ef;
+  --text-sub: #a3b0a9;
+  --text-muted: #76847c;
+  --border: #2d3631;
+  --border-strong: #3e4a43;
+
+  --accent: #52b788;
+  --accent-hover: #65c699;
+  --accent-soft: rgba(82, 183, 136, 0.16);
+  --accent-contrast: #0e1f17;
+
+  --refund: #2dd4bf;
+  --refund-soft: rgba(45, 212, 191, 0.14);
+
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.16);
+  --warn-text: #fcd34d;
+
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+  --danger-text: #fca5a5;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 20px rgba(0, 0, 0, 0.22);
+  --shadow-shell: 0 2px 10px rgba(0, 0, 0, 0.4), 0 24px 48px rgba(0, 0, 0, 0.45);
+  --shadow-fab: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --overlay-bg: rgba(0, 0, 0, 0.65);
+
+  color-scheme: dark;
+}
